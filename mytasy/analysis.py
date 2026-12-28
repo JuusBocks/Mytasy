@@ -181,25 +181,96 @@ class Matchup:
         config = self.snapshot["settings"]["acquisitionSettings"]
         team = self.teams[self.my_team]
         counter = team["transactions"]
-        matchup_totals = counter.get("matchupAcquisitionTotals")
-        used = matchup_totals.get(str(self.snapshot["matchup"]), 0) if isinstance(matchup_totals, dict) else None
-        limit = config.get("matchupAcquisitionLimit")
-        matchup_remaining = max(0, int(limit) - int(used)) if isinstance(limit, (float, int)) and limit >= 0 and used is not None else None
-        season_limit = config.get("acquisitionLimit")
-        season_remaining = (max(0, int(season_limit) - int(counter["acquisitions"]))
-                            if isinstance(season_limit, (float, int)) and season_limit >= 0 and "acquisitions" in counter else None)
-        remaining = min(x for x in (matchup_remaining, season_remaining) if x is not None) if (
-            matchup_remaining is not None or season_remaining is not None) else None
-        verified = (isinstance(limit, (float, int)) and (limit < 0 or used is not None) and
-                    isinstance(season_limit, (float, int)) and (season_limit < 0 or "acquisitions" in counter))
+        from .acquisition_cap import remaining
+        counts = remaining(config,counter,self.snapshot["matchup"],self.snapshot.get("acquisition_history"))
         budget = config.get("acquisitionBudget")
-        return {"remaining_at_matchup_cap": matchup_remaining, "remaining_at_season_cap": season_remaining,
-                "remaining": remaining, "limits_verified": verified, "faab": budget - counter["acquisitionBudgetSpent"]
+        return {**counts, "faab": budget - counter["acquisitionBudgetSpent"]
                 if config.get("isUsingAcquisitionBudget") and isinstance(budget, (float, int))
                 and "acquisitionBudgetSpent" in counter else None,
                 "waiver_rank": team.get("waiver_rank"), "waiver_days": config.get("waiverProcessDays", []),
                 "waiver_hour": config.get("waiverProcessHour"), "waiver_hours": config.get("waiverHours"),
                 "matchup_cap_is_per_scoring_period": config.get("matchupLimitPerScoringPeriod")}
+
+    def ir_preflight(self, fresh, protected=()):
+        """Read-only gate; exact IR candidates use the separate approval adapter."""
+        day, roster = self.current, self.current_roster
+        games = [g for group in self.schedule.get(day, {}).values() for g in group]
+        known = [g["start_ms"] for g in games if g["lockable"] and not g["uncertain"] and g["start_ms"]]
+        first = min(known, default=None)
+        known_lock = (first is not None and
+                      all(g["lockable"] and not g["uncertain"] and g["start_ms"] for g in games) and
+                      self.snapshot["settings"]["rosterSettings"]["rosterLocktimeType"] == "FIRSTGAME_SCORINGPERIOD")
+        occupied = Counter(entry["slot"] for entry in roster.values())
+        protected = set(protected)
+        candidates = []
+        for pid, entry in roster.items():
+            player = self.players[pid]
+            own_games = self.schedule.get(day, {}).get(player["nba_team"], ())
+            if entry["slot"] != IR or player["health"] not in ACTIVE or not own_games:
+                continue
+            live = self.model_for(day, pid)
+            vacancy = len(roster) - occupied[IR] < self.regular_capacity
+            eligible = set(player["eligibility"])
+            destinations = [slot for slot in sorted(set(self.slots))
+                            if slot in eligible and occupied[slot] < self.counts.get(slot, 0)]
+            if BENCH in eligible and occupied[BENCH] < self.counts.get(BENCH, 0):
+                destinations.append(BENCH)
+            out = sorted(other for other, saved in roster.items()
+                         if other not in protected and saved["slot"] != IR and not saved["locked"]
+                         and self.players[other]["health"] == "OUT"
+                         and IR in self.players[other]["eligibility"])
+            target = None
+            status = "blocked"
+            if first is not None and first <= self.now_ms:
+                status, reason = "locked", "The first NBA game has already started."
+            elif not fresh or day in self.snapshot["daily_gaps"]:
+                reason = "Refresh ESPN; current roster evidence is stale or incomplete."
+            elif not known_lock:
+                reason = "The first NBA game lock could not be verified."
+            elif (self.snapshot["transaction_period"] != day or self.teams[self.my_team].get("locked") is not False
+                  or entry["locked"]):
+                reason = "ESPN does not show today's roster as editable."
+            elif live and live.health not in ACTIVE:
+                reason = "Availability evidence conflicts with ESPN Active; recheck before moving."
+            elif not vacancy:
+                reason = ("No regular roster vacancy. Check whether ESPN permits an IR swap with " +
+                          ", ".join(self.players[other]["name"] for other in out) +
+                          "; do not drop anyone automatically." if out else
+                          "No regular roster vacancy or unlocked IR-eligible OUT player.")
+            elif not destinations:
+                reason = "The open roster space is not in a position this player can occupy."
+            else:
+                status, target = "manual_review", destinations[0]
+                reason = "Confirm this open slot in ESPN Manage IR. No acquisition or drop is needed."
+            api_plan = None
+            if (first is not None and first > self.now_ms + 120_000 and fresh and known_lock
+                    and day not in self.snapshot["daily_gaps"]
+                    and self.snapshot["transaction_period"] == day
+                    and self.teams[self.my_team].get("locked") is False
+                    and not entry["locked"] and player.get("injured") is False
+                    and (not live or live.health in ACTIVE) and BENCH in eligible):
+                moves = []
+                legal = vacancy and occupied[BENCH] < self.counts.get(BENCH, 0)
+                if not legal and occupied[IR] < self.counts.get(IR, 0):
+                    bench_out = [other for other in out if roster[other]["slot"] == BENCH
+                                 and self.players[other].get("injured") is True]
+                    if bench_out:
+                        moves.append({"player_id": bench_out[0], "from": BENCH, "to": IR})
+                        legal = True
+                if legal:
+                    moves.append({"player_id": pid, "from": IR, "to": BENCH})
+                    api_plan = {"kind": "ir_reactivation", "league_id": self.snapshot["league_id"],
+                                "season": self.snapshot["season"], "team_id": self.my_team,
+                                "period": day, "moves": moves, "drops": []}
+                    status = "approval_candidate"
+                    target = BENCH
+                    reason = "Exact no-drop IR plan is available. Run fresh container preflight and obtain Telegram approval."
+            candidates.append({"player_id": pid, "player": player["name"], "health": player["health"],
+                               "status": status, "reason": reason, "destination_slot": target,
+                               "out_to_review": out, "cost_adds": 0, "api_plan": api_plan,
+                               "first_lock": datetime.fromtimestamp(first / 1000, timezone.utc).isoformat()
+                               if known_lock else None})
+        return sorted(candidates, key=lambda item: item["player_id"])
 
     def market_analysis(self, hold, protected, limit=6):
         team = self.my_team
@@ -321,6 +392,7 @@ def report(snapshot, *, now=None, iterations=10_000, seed=2027, max_age=15, prot
     now = now or datetime.now(timezone.utc)
     fresh = freshness(snapshot, now, max_age)
     m = Matchup(snapshot, now)
+    ir_preflight = m.ir_preflight(fresh["fresh"], protected)
     saved = m.lineup(m.my_team, optimize_slots=False)
     hold = m.lineup(m.my_team)
     opponent = m.lineup(m.opponent)
@@ -410,6 +482,11 @@ def report(snapshot, *, now=None, iterations=10_000, seed=2027, max_age=15, prot
                           "observed_game_windows": completed, "source_retrieved_at": snapshot["retrieved_at"],
                           "health": p.health, "role_evidence": list(p.evidence),
                           **p.interval(Random(seed + pid))}
+    from .competitors import analyze as peer_analysis
+    try:
+        peers = peer_analysis(snapshot, m, now)
+    except (TypeError,ValueError,KeyError,AttributeError,OverflowError):
+        peers = {"status":"Unavailable","reason":"Peer acquisition evidence incomplete"}
     return {"schema": 1, "mode": mode, "source": snapshot["source"], "retrieved_at": snapshot["retrieved_at"],
             "as_of": now.isoformat(), "season": snapshot["season"], "league_id": snapshot["league_id"],
             "team_id": m.my_team, "timezone": snapshot["league_timezone"],
@@ -423,7 +500,7 @@ def report(snapshot, *, now=None, iterations=10_000, seed=2027, max_age=15, prot
             "projected_totals_optimized": None if critical else {
                 m.my_team: round(m.total(m.my_team)+m.expected(hold), 2),
                 m.opponent: round(m.total(m.opponent)+m.expected(opponent), 2)},
-            "scoring_weights": m.weights, "acquisitions": m.limits(), "lineup": schedule,
+            "scoring_weights": m.weights, "acquisitions": m.limits(), "competitor_activity": peers, "lineup": schedule,
             "simulation": {"iterations": iterations, "seed": seed,
                            "cases": sims, "opponent_assumption": "Optimized current roster, no additional opponent transactions",
                            "assumptions": "Uncalibrated minutes, availability and per-game variance; shared game shock",
@@ -433,6 +510,7 @@ def report(snapshot, *, now=None, iterations=10_000, seed=2027, max_age=15, prot
                          "reason": "An advisory candidate clears the estimated gain threshold and still needs live transaction validation" if chosen else
                          "No eligible acquisition or IR move clears the advisory threshold with available evidence"},
             "recommendations": choices,
+            "ir_preflight": ir_preflight,
             "injury_evidence": snapshot.get("injury_evidence", []),
             "ir": [{"player": m.players[pid]["name"], "health": m.players[pid]["health"]}
                    for pid, e in m.current_roster.items() if e["slot"] == IR],

@@ -30,7 +30,7 @@ class ESPN:
         self.next_request = 0.0
         self.failed = 0
 
-    def get(self, views, *, season_level=False, period=None, matchup=None, filters=None):
+    def get(self, views, *, season_level=False, period=None, matchup=None, filters=None, advisory=False):
         url = self.season_url if season_level else self.league_url
         params = [("view", view) for view in views]
         if period is not None:
@@ -50,6 +50,17 @@ class ESPN:
             headers["Cookie"] = self.cookie
         if filter_json:
             headers["X-Fantasy-Filter"] = filter_json
+        # Optional competitor-only probes must not retry or alter the main collector's circuit.
+        if advisory:
+            time.sleep(max(0, self.next_request - time.monotonic()))
+            self.next_request = time.monotonic() + 0.15
+            req = Request(url, headers=headers)
+            with self.opener.open(req, timeout=3) as result:
+                data = json.load(result)
+            if not isinstance(data, dict):
+                raise ValueError("Unexpected ESPN advisory response")
+            self.cache[key] = data
+            return data
         for attempt in range(3):
             time.sleep(max(0, self.next_request - time.monotonic()))
             self.next_request = time.monotonic() + 0.15
@@ -207,6 +218,29 @@ def historical_actuals(espn, season, current, daily_matchup, schedule, lookback,
     return actuals, gaps
 
 
+def peer_history(espn, season, league_id, current, started, base, peer_rows, peer_periods):
+    """Optional bounded history; preserve the completed core scan when evidence is missing."""
+    from .competitors import compact_transactions, collect_peer_players
+    required = set(range(max(1,current-6),current+1))
+    for day in sorted(required-set(peer_periods), reverse=True):
+        if (datetime.now(timezone.utc)-started).total_seconds() > 105:
+            break
+        try:
+            more = espn.get(["mTransactions2"], period=day, advisory=True)
+            if (more.get("id"),more.get("seasonId")) != (league_id, season):
+                continue
+            peer_rows.extend(more["transactions"])
+            peer_periods.append(day)
+        except (HTTPError,URLError,TimeoutError,RuntimeError,ValueError,KeyError,OSError,TypeError):
+            break
+    if not peer_periods:
+        return None, {}
+    activity = compact_transactions(peer_rows,current,datetime.now(timezone.utc))
+    activity["queried_periods"] = sorted(peer_periods)
+    activity["missing_periods"] = sorted(required-set(peer_periods))
+    return activity, collect_peer_players(base,activity,player_record)
+
+
 def collect(espn, season, league_id, team_id, market=True, horizon=14, league_timezone="America/New_York", lookback=7):
     from .projection import scoring_weights
 
@@ -275,9 +309,16 @@ def collect(espn, season, league_id, team_id, market=True, horizon=14, league_ti
     for pid, player in free.items():
         players.setdefault(pid, player)
     transactions = []
+    competitor_activity = None
+    competitor_players = {}
+    peer_rows = []
+    peer_periods = []
     try:
         updates = espn.get(["mTransactions2"], period=current)
         transactions = [normalized_transaction(x) for x in updates["transactions"]]
+        if (updates.get("id"), updates.get("seasonId")) == (league_id, season):
+            peer_rows.extend(updates["transactions"])
+            peer_periods.append(current)
     except (HTTPError, RuntimeError, ValueError, KeyError):
         pass
     expected = [team for team in base["teams"] if team["id"] == team_id]
@@ -290,6 +331,20 @@ def collect(espn, season, league_id, team_id, market=True, horizon=14, league_ti
                  for x in base["teams"]]
     weights = scoring_weights(selection["scoringSettings"])
     actuals, history_gaps = historical_actuals(espn, season, current, dates, schedule, lookback, weights)
+    # Existing core evidence is finished first; peer history failures must not block it.
+    if market:
+        try:
+            competitor_activity, competitor_players = peer_history(espn,season,league_id,current,started,base,peer_rows,peer_periods)
+        except (TypeError,ValueError,KeyError,AttributeError,OverflowError):
+            competitor_activity, competitor_players = None, {}
+    # Daily acquisition limits use actual scoring-period transactions, not weekly totals.
+    from .acquisition_cap import calculate_daily
+    current_totals = expected[0].get("transactionCounter",{}).get("matchupAcquisitionTotals",{})
+    acquisition_history = {"verified":False,"reason":"Current matchup boundaries unknown"}
+    if boundary is not None and previous and played and min(played)==previous[-1]+1 and min(played)<=current<=boundary:
+        acquisition_history = calculate_daily(rows=peer_rows, queried_periods=peer_periods,
+            matchup_periods=range(min(played),current+1), current_period=current, team_id=team_id,
+            weekly_count=current_totals.get(str(matchup),0) if isinstance(current_totals,dict) else None)
     return {"schema": 1, "season": season, "league_id": league_id, "team_id": team_id,
             "league_timezone": league_timezone,
             "source": "ESPN FBA v3", "started_at": started.isoformat(),
@@ -301,7 +356,7 @@ def collect(espn, season, league_id, team_id, market=True, horizon=14, league_ti
             "settings": selection, "standings": standings, "scores": side_data,
             "daily_rosters": plans, "schedule": schedule, "players": players,
             "market_ids": sorted(free), "market_complete": complete, "daily_gaps": daily_gaps,
-            "transactions": transactions, "market_requested": market, "actuals": actuals,
+            "transactions": transactions, "acquisition_history": acquisition_history, "competitor_activity": competitor_activity, "competitor_players": competitor_players, "market_requested": market, "actuals": actuals,
             "history_gaps": history_gaps}
 
 

@@ -43,8 +43,15 @@ def fixture():
                          "acquisitionSettings": {"matchupAcquisitionLimit": 1, "acquisitionLimit": -1}},
             "scores": {10: {"totalPointsLive": 20}, 20: {"totalPointsLive": 21}},
             "standings": [{"id": k, "name": str(k), "locked": False, "record": {"wins": 1, "losses": 0},
-                           "transactions": {"matchupAcquisitionTotals": {}}} for k in (10, 20)],
+                           "transactions": {"matchupAcquisitionTotals": {}, "acquisitions": 2 if k == 10 else 8, "acquisitionBudgetSpent": 0}} for k in (10, 20)],
             "daily_rosters": {49: {10: copy.deepcopy(mine), 20: copy.deepcopy(opp)},
                               50: {10: copy.deepcopy(mine), 20: copy.deepcopy(opp)}},
             "schedule": {49: {t: at(49, t) for t in (2, 3, 5, 6)}, 50: {t: at(50, t) for t in (1, 4, 5, 6)}},
-            "players": players, "market_ids": [5, 6, 7]}
+            "players": players, "market_ids": [5, 6, 7],
+            "competitor_activity": {"events": [
+                {"id": "fictional-transaction", "team_id": 20, "kind": "FREEAGENT",
+                 "transaction_time": (NOW-timedelta(hours=1)).isoformat(), "time_basis": "proposedDate",
+                 "period": 49, "adds": [3], "drops": [7]}],
+                "returned_events": 1, "truncated": False, "incomplete_rows": 0,
+                "queried_periods": list(range(43,50)), "missing_periods": [],
+                "scope": "Fictional demo transactions; no real league or player data."}}

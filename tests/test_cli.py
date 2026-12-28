@@ -30,6 +30,27 @@ class InterfaceTests(unittest.TestCase):
         for key in ('league_id', 'team_id', 'team', 'standings', 'roster'):
             self.assertNotIn(key, brief)
 
+    def test_compact_output_preserves_all_evidence(self):
+        code, compact, err = self.call_main('--demo')
+        self.assertEqual(code, 0, err)
+        code, pretty, err = self.call_main('--demo', '--pretty')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(compact), json.loads(pretty))
+        self.assertLess(len(compact), len(pretty))
+
+    def test_peer_activity_brief_is_anonymous_but_private_report_is_detailed(self):
+        code, out, err = self.call_main('--demo')
+        self.assertEqual(code, 0, err)
+        brief=json.loads(out)
+        self.assertEqual(brief['acquisition_activity']['own_season_adds'], 2)
+        self.assertEqual(brief['acquisition_activity']['opponent_season_adds'], 8)
+        self.assertEqual(brief['acquisition_activity']['recent_peer_move_count'], 1)
+        self.assertNotIn('fictional-transaction',out)
+        self.assertNotIn('Player 3',out)
+        code, report, err=self.call_main('--demo','--format','report')
+        self.assertEqual(code,0,err)
+        self.assertEqual(json.loads(report)['competitor_activity']['recent_peer_moves'][0]['id'],'fictional-transaction')
+
     def test_snapshot_cli_retains_report_if_provider_unavailable(self):
         with tempfile.TemporaryDirectory() as folder:
             snap = Path(folder)/'snapshot.json'
