@@ -18,3 +18,8 @@ Approval is not execution. Before applying anything, re-check account, roster re
 ## Optional, scoped auto-approval
 
 Default off. If implemented separately, ask explicitly for a named automation, account, allowed action types, guardrails, and end time. Keep trades, drops, paid actions, and new permissions out of the automatic policy. Allow revocation and send an audit for every run. A model, callback payload, or prior one-time approval can never expand these permissions.
+
+
+## Duplicate receipts and add/drop safeguards
+
+A completed or expired NBA card may receive another button tap or typed reply. Poll recently closed cards for a bounded period and return the saved outcome to the authenticated user, without executing again. Persist received update IDs so polling after a restart cannot cause repeat actions. An approved acquisition requiring a drop must bind both players and the verified acquisition mechanism. Use a separately validated atomic transaction or keep it manual; never drop a player as a first step of an uncertain two-action sequence. Recheck the incoming player's availability, outgoing ownership, daily cap, and locks immediately before the write; independently verify both roster legs afterward. Do not assume a waiver claim or a server's HTTP response is a completed pickup.
