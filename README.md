@@ -9,14 +9,15 @@ Requires Python 3.10+; the core uses only the standard library. No account, API 
 ```sh
 python3 -m mytasy --demo --pretty
 python3 -m mytasy --demo --format report --pretty
+python3 -m mytasy.approval_demo
 python3 -m unittest discover -s tests
 ```
 
-The fictional demo reports a 20–21 matchup and an advisory recommendation without making a move. New peer acquisition research shows anonymous activity counts in the default brief; the opt-in private report includes recent executed pickup/drop context, projected minutes/points and clearly marked possible motives. The NBA engine checks custom scoring, slot eligibility and locks, matchup schedule, roster capacity, and acquisition limits. It estimates player output from roles and recent stats and evaluates possible changes against holding. Simulation results are estimates, not calibrated predictions. When data is missing or stale, review the gaps rather than treating a hold as evidence that your team is fine.
+The fictional review demo reports a 20–21 matchup and an advisory recommendation without making a move. The offline approval demo verifies a single-use approval and a harmless repeat after restart. New peer acquisition research shows anonymous activity counts in the default brief; the opt-in private report includes recent executed pickup/drop context, projected minutes/points and clearly marked possible motives. The daily acquisition-cap logic reconciles scoring-period counts with provider history. The NBA engine checks custom scoring, slot eligibility and locks, matchup schedule, roster capacity, and acquisition limits. It estimates player output from roles and recent stats and evaluates possible changes against holding. Simulation results are estimates, not calibrated predictions. When data is missing or stale, review the gaps rather than treating a hold as evidence that your team is fine.
 
 ## Run against your league
 
-Set `ESPN_S2` and `ESPN_SWID` in a private scheduler secret store or use the collector's mounted secret files. Never paste credentials into an agent prompt. Supply your own ESPN season, league and team IDs. The unofficial ESPN read endpoint may change or reject requests; there is no roster write client in this repo.
+Set `ESPN_S2` and `ESPN_SWID` in a private scheduler secret store or use the collector's mounted secret files. Never paste credentials into an agent prompt. Supply your own ESPN season, league and team IDs. The unofficial ESPN read endpoint may change or reject requests; there is no roster write client wired into the public command runner. Optional pure request preview and single-use approval/execution reference are provided for separately validated private adapters.
 
 ```sh
 ./scripts/review-espn.sh SEASON LEAGUE TEAM /absolute/private/run-directory

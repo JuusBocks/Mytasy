@@ -181,20 +181,10 @@ class Matchup:
         config = self.snapshot["settings"]["acquisitionSettings"]
         team = self.teams[self.my_team]
         counter = team["transactions"]
-        matchup_totals = counter.get("matchupAcquisitionTotals")
-        used = matchup_totals.get(str(self.snapshot["matchup"]), 0) if isinstance(matchup_totals, dict) else None
-        limit = config.get("matchupAcquisitionLimit")
-        matchup_remaining = max(0, int(limit) - int(used)) if isinstance(limit, (float, int)) and limit >= 0 and used is not None else None
-        season_limit = config.get("acquisitionLimit")
-        season_remaining = (max(0, int(season_limit) - int(counter["acquisitions"]))
-                            if isinstance(season_limit, (float, int)) and season_limit >= 0 and "acquisitions" in counter else None)
-        remaining = min(x for x in (matchup_remaining, season_remaining) if x is not None) if (
-            matchup_remaining is not None or season_remaining is not None) else None
-        verified = (isinstance(limit, (float, int)) and (limit < 0 or used is not None) and
-                    isinstance(season_limit, (float, int)) and (season_limit < 0 or "acquisitions" in counter))
+        from .acquisition_cap import remaining
+        counts = remaining(config,counter,self.snapshot["matchup"],self.snapshot.get("acquisition_history"))
         budget = config.get("acquisitionBudget")
-        return {"remaining_at_matchup_cap": matchup_remaining, "remaining_at_season_cap": season_remaining,
-                "remaining": remaining, "limits_verified": verified, "faab": budget - counter["acquisitionBudgetSpent"]
+        return {**counts, "faab": budget - counter["acquisitionBudgetSpent"]
                 if config.get("isUsingAcquisitionBudget") and isinstance(budget, (float, int))
                 and "acquisitionBudgetSpent" in counter else None,
                 "waiver_rank": team.get("waiver_rank"), "waiver_days": config.get("waiverProcessDays", []),

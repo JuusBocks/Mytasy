@@ -9,10 +9,11 @@ Requires Python 3.10+ and Git. Clone the repository, then from its root:
 ```sh
 python3 -m mytasy --demo --pretty
 python3 -m mytasy --demo --format report --pretty
+python3 -m mytasy.approval_demo
 python3 -m unittest discover -s tests
 ```
 
-The demo is entirely fictional. The anonymous summary shows the score (20–21), recommendation state, next reported game time, acquisition activity (your 2 adds vs opponent's 8), and remaining acquisition allowance. The detailed fictional report shows actual sample add/drop events, projected player value, schedule context and possible motives. Neither command performs a live action. For actual leagues, the detailed report contains private league information: keep it local.
+Both demos are entirely fictional. The approval simulation shows one claimed move and a no-op repeat after restarting the ledger. The anonymous summary shows the score (20–21), recommendation state, next reported game time, acquisition activity (your 2 adds vs opponent's 8), and remaining acquisition allowance. The detailed fictional report shows actual sample add/drop events, projected player value, schedule context and possible motives. Neither command performs a live action. For actual leagues, the detailed report contains private league information: keep it local.
 
 ### What the report means
 
@@ -70,7 +71,7 @@ The public repository intentionally does **not** send Telegram messages or mutat
 - A pending card presents the actual action, evidence, upside, downside, deadline and Approve/Deny choices. The relay validates the original bot/chat/message and identity, accepts a decision only once, and closes expired or denied proposals.
 - After approval, a **separately verified** platform adapter re-reads live roster, lock, eligibility, availability, capacity and ownership. Execute only the exact approved action. An atomic add/drop must be supported before allowing a drop; do not drop first and hope the add succeeds.
 - Independently read the platform back and report confirmed, unchanged or uncertain. A duplicate reply acknowledges the original result; it never executes again. If the result is uncertain, reconcile the saved roster; never blindly retry.
-- Keep all execution credentials, account-specific settings, league data, audit workbooks and transaction records private. No verified write adapter is included in this public project, so live acquisitions, lineup moves and UEFA changes require a separate implementation and validation.
+- Keep all execution credentials, account-specific settings, league data, audit workbooks and transaction records private. The public project includes a pure request preview and injectable single-use approval/execution reference, not a connected live write adapter. Live acquisitions, lineup moves and UEFA changes require a separately authenticated and validated implementation.
 
 Example of a fictional approval receipt:
 

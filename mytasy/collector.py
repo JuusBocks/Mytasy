@@ -337,6 +337,14 @@ def collect(espn, season, league_id, team_id, market=True, horizon=14, league_ti
             competitor_activity, competitor_players = peer_history(espn,season,league_id,current,started,base,peer_rows,peer_periods)
         except (TypeError,ValueError,KeyError,AttributeError,OverflowError):
             competitor_activity, competitor_players = None, {}
+    # Daily acquisition limits use actual scoring-period transactions, not weekly totals.
+    from .acquisition_cap import calculate_daily
+    current_totals = expected[0].get("transactionCounter",{}).get("matchupAcquisitionTotals",{})
+    acquisition_history = {"verified":False,"reason":"Current matchup boundaries unknown"}
+    if boundary is not None and previous and played and min(played)==previous[-1]+1 and min(played)<=current<=boundary:
+        acquisition_history = calculate_daily(rows=peer_rows, queried_periods=peer_periods,
+            matchup_periods=range(min(played),current+1), current_period=current, team_id=team_id,
+            weekly_count=current_totals.get(str(matchup),0) if isinstance(current_totals,dict) else None)
     return {"schema": 1, "season": season, "league_id": league_id, "team_id": team_id,
             "league_timezone": league_timezone,
             "source": "ESPN FBA v3", "started_at": started.isoformat(),
@@ -348,7 +356,7 @@ def collect(espn, season, league_id, team_id, market=True, horizon=14, league_ti
             "settings": selection, "standings": standings, "scores": side_data,
             "daily_rosters": plans, "schedule": schedule, "players": players,
             "market_ids": sorted(free), "market_complete": complete, "daily_gaps": daily_gaps,
-            "transactions": transactions, "competitor_activity": competitor_activity, "competitor_players": competitor_players, "market_requested": market, "actuals": actuals,
+            "transactions": transactions, "acquisition_history": acquisition_history, "competitor_activity": competitor_activity, "competitor_players": competitor_players, "market_requested": market, "actuals": actuals,
             "history_gaps": history_gaps}
 
 
